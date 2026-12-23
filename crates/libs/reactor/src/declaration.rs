@@ -1413,6 +1413,8 @@ impl DragDropAction {
     }
 }
 
+/// Accepts one of the formats offered by the drag source. If both storage items and text
+/// are offered and have actions, storage items take priority.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DragDropPolicy {
     pub storage_items: Option<DragDropAction>,

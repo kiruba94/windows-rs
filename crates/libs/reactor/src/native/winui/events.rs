@@ -48,32 +48,44 @@ impl WinUiAdapter {
         event_queue.queue(observation, queued);
     }
 
+    pub(super) fn drag_action(
+        policy: Option<&DragDropPolicy>,
+        contains: impl Fn(&str) -> windows_core::Result<bool>,
+    ) -> windows_core::Result<Option<(DragKind, &DragDropAction)>> {
+        for (kind, format) in [
+            (DragKind::StorageItems, "Shell IDList Array"),
+            (DragKind::Text, "Text"),
+        ] {
+            if let Some(action) = policy.and_then(|policy| policy.action(kind))
+                && contains(format)?
+            {
+                return Ok(Some((kind, action)));
+            }
+        }
+        Ok(None)
+    }
+
     pub(super) fn drag_kind(
         args: Ref<native::DragEventArgs>,
         policy: &Rc<RefCell<Option<Rc<DragDropPolicy>>>>,
     ) -> Result<DragKind, WinUiError> {
         let args = args.unwrap();
         let data = args.DataView()?;
-        let kind = if data.Contains("Shell IDList Array")? {
-            DragKind::StorageItems
-        } else if data.Contains("Text")? {
-            DragKind::Text
-        } else {
-            DragKind::Unsupported
-        };
-        let policy = policy.borrow();
-        let action = policy.as_ref().and_then(|policy| policy.action(kind));
-        args.SetAcceptedOperation(action.map_or(native::DataPackageOperation::None, |action| {
-            Self::native_drag_operation(action.operation)
-        }))?;
+        let policy = policy.borrow().clone();
+        let action = Self::drag_action(policy.as_deref(), |format| data.Contains(format))?;
+        args.SetAcceptedOperation(
+            action.map_or(native::DataPackageOperation::None, |(_, action)| {
+                Self::native_drag_operation(action.operation)
+            }),
+        )?;
         let ui = args.DragUIOverride()?;
-        if let Some(caption) = action.and_then(|action| action.caption.as_deref()) {
+        if let Some(caption) = action.and_then(|(_, action)| action.caption.as_deref()) {
             ui.SetCaption(caption)?;
             ui.SetIsCaptionVisible(true)?;
         } else {
             ui.SetIsCaptionVisible(false)?;
         }
-        Ok(action.map_or(DragKind::Unsupported, |_| kind))
+        Ok(action.map_or(DragKind::Unsupported, |(kind, _)| kind))
     }
 
     pub(super) fn dispatch_dropped_data(
@@ -88,19 +100,10 @@ impl WinUiAdapter {
         let args = args.unwrap();
         let deferral = args.GetDeferral()?;
         let data = args.DataView()?;
-        let kind = if data.Contains("Shell IDList Array")? {
-            DragKind::StorageItems
-        } else if data.Contains("Text")? {
-            DragKind::Text
-        } else {
-            DragKind::Unsupported
-        };
-        let action = policy
-            .borrow()
-            .as_ref()
-            .and_then(|policy| policy.action(kind))
-            .cloned();
-        let Some(action) = action else {
+        let policy = policy.borrow().clone();
+        let Some((kind, action)) =
+            Self::drag_action(policy.as_deref(), |format| data.Contains(format))?
+        else {
             args.SetAcceptedOperation(native::DataPackageOperation::None)?;
             deferral.Complete()?;
             Self::dispatch(

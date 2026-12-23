@@ -1,6 +1,42 @@
 use super::*;
 
 #[test]
+fn mixed_drag_prefers_storage_only_when_accepted() {
+    let offered = |format: &str| Ok(matches!(format, "Shell IDList Array" | "Text"));
+    let policy = DragDropPolicy::new().text(DragDropAction::new(DragDropOperation::Copy));
+    assert_eq!(
+        WinUiAdapter::drag_action(Some(&policy), offered).unwrap(),
+        Some((DragKind::Text, policy.text.as_ref().unwrap()))
+    );
+
+    let policy = policy.storage_items(DragDropAction::new(DragDropOperation::Move));
+    assert_eq!(
+        WinUiAdapter::drag_action(Some(&policy), offered).unwrap(),
+        Some((
+            DragKind::StorageItems,
+            policy.storage_items.as_ref().unwrap()
+        ))
+    );
+}
+
+#[test]
+fn drag_requires_an_offered_format_with_an_action() {
+    let policy = DragDropPolicy::new().storage_items(DragDropAction::new(DragDropOperation::Move));
+    let text = |format: &str| Ok(format == "Text");
+    assert_eq!(
+        WinUiAdapter::drag_action(Some(&policy), text).unwrap(),
+        None
+    );
+    assert_eq!(WinUiAdapter::drag_action(None, text).unwrap(), None);
+
+    let policy = policy.text(DragDropAction::new(DragDropOperation::Copy));
+    assert_eq!(
+        WinUiAdapter::drag_action(Some(&policy), text).unwrap(),
+        Some((DragKind::Text, policy.text.as_ref().unwrap()))
+    );
+}
+
+#[test]
 fn rejected_value_policy_does_not_hide_missing_objects() {
     let mut adapter = SharedWinUiAdapter::default();
     crate::tests::assert_panics("MissingObject", || {
